@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ZBT Finance Tracker</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>ZBT Finance Tracker</h1>
+            <p>Upload your bank statement and track weekly events</p>
+        </header>
+
+        <!-- Step 1: Upload Bank Statement -->
+        <section class="card">
+            <h2>Step 1: Upload Bank Statement (CSV)</h2>
+            <div class="upload-section">
+                <input type="file" id="csvFile" accept=".csv">
+                <button onclick="uploadFile()" class="btn btn-primary">Upload Statement</button>
+            </div>
+            <div id="uploadStatus" class="status-message"></div>
+        </section>
+
+        <!-- Step 2: Add Events -->
+        <section class="card">
+            <h2>Step 2: Add This Week's Events</h2>
+            <div id="eventsContainer">
+                <div class="event-entry">
+                    <input type="text" placeholder="Event name (e.g., Rush Dinner)" class="event-name">
+                    <input type="text" placeholder="Store/Merchant (e.g., Chipotle)" class="event-store">
+                    <button onclick="addEvent()" class="btn btn-add">+ Add Another</button>
+                </div>
+            </div>
+            <button onclick="analyzeFinances()" class="btn btn-primary">Analyze Finances</button>
+        </section>
+
+        <!-- Step 3: View Breakdown -->
+        <section class="card" id="resultsSection" style="display: none;">
+            <h2>Financial Breakdown</h2>
+
+            <div class="summary">
+                <div class="summary-item">
+                    <h3>Total Matched</h3>
+                    <p id="totalMatched" class="amount">$0.00</p>
+                </div>
+                <div class="summary-item">
+                    <h3>Total Unmatched</h3>
+                    <p id="totalUnmatched" class="amount">$0.00</p>
+                </div>
+            </div>
+
+            <div class="breakdown-section">
+                <h3>Event Breakdown</h3>
+                <div id="eventBreakdown"></div>
+            </div>
+
+            <div class="breakdown-section">
+                <h3>Matched Transactions</h3>
+                <div id="matchedTransactions"></div>
+            </div>
+
+            <div class="breakdown-section">
+                <h3>Unmatched Transactions</h3>
+                <div id="unmatchedTransactions"></div>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        let events = [];
+
+        function addEvent() {
+            const container = document.getElementById('eventsContainer');
+            const eventEntry = document.createElement('div');
+            eventEntry.className = 'event-entry';
+            eventEntry.innerHTML = `
+                <input type="text" placeholder="Event name" class="event-name">
+                <input type="text" placeholder="Store/Merchant" class="event-store">
+                <button onclick="removeEvent(this)" class="btn btn-remove">Remove</button>
+            `;
+            container.appendChild(eventEntry);
+        }
+
+        function removeEvent(button) {
+            button.parentElement.remove();
+        }
+
+        async function uploadFile() {
+            const fileInput = document.getElementById('csvFile');
+            const statusDiv = document.getElementById('uploadStatus');
+
+            if (!fileInput.files[0]) {
+                statusDiv.innerHTML = '<p class="error">Please select a file</p>';
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+
+            try {
+                statusDiv.innerHTML = '<p class="info">Uploading...</p>';
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    statusDiv.innerHTML = `<p class="success">${data.message}</p>`;
+                } else {
+                    statusDiv.innerHTML = `<p class="error">${data.error}</p>`;
+                }
+            } catch (error) {
+                statusDiv.innerHTML = `<p class="error">Error uploading file: ${error.message}</p>`;
+            }
+        }
+
+        async function analyzeFinances() {
+            // Collect all events
+            events = [];
+            const eventEntries = document.querySelectorAll('.event-entry');
+
+            eventEntries.forEach(entry => {
+                const name = entry.querySelector('.event-name').value;
+                const store = entry.querySelector('.event-store').value;
+
+                if (name && store) {
+                    events.push({ name, store });
+                }
+            });
+
+            if (events.length === 0) {
+                alert('Please add at least one event with a store name');
+                return;
+            }
+
+            try {
+                const response = await fetch('/analyze', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ events })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    displayResults(data);
+                } else {
+                    alert(data.error);
+                }
+            } catch (error) {
+                alert('Error analyzing finances: ' + error.message);
+            }
+        }
+
+        function displayResults(breakdown) {
+            document.getElementById('resultsSection').style.display = 'block';
+            document.getElementById('totalMatched').textContent = '$' + breakdown.total_matched.toFixed(2);
+            document.getElementById('totalUnmatched').textContent = '$' + breakdown.total_unmatched.toFixed(2);
+
+            // Event breakdown
+            const eventBreakdownDiv = document.getElementById('eventBreakdown');
+            eventBreakdownDiv.innerHTML = '';
+
+            for (const [eventName, total] of Object.entries(breakdown.event_totals)) {
+                eventBreakdownDiv.innerHTML += `
+                    <div class="event-total">
+                        <span>${eventName}</span>
+                        <span class="amount">$${total.toFixed(2)}</span>
+                    </div>
+                `;
+            }
+
+            // Matched transactions
+            const matchedDiv = document.getElementById('matchedTransactions');
+            matchedDiv.innerHTML = '';
+
+            if (breakdown.matched.length === 0) {
+                matchedDiv.innerHTML = '<p>No matched transactions found</p>';
+            } else {
+                breakdown.matched.forEach(item => {
+                    matchedDiv.innerHTML += `
+                        <div class="transaction">
+                            <div class="transaction-desc">${item.transaction.description || 'N/A'}</div>
+                            <div class="transaction-event">${item.event}</div>
+                            <div class="transaction-amount">$${Math.abs(item.amount).toFixed(2)}</div>
+                        </div>
+                    `;
+                });
+            }
+
+            // Unmatched transactions
+            const unmatchedDiv = document.getElementById('unmatchedTransactions');
+            unmatchedDiv.innerHTML = '';
+
+            if (breakdown.unmatched.length === 0) {
+                unmatchedDiv.innerHTML = '<p>All transactions matched!</p>';
+            } else {
+                breakdown.unmatched.forEach(item => {
+                    unmatchedDiv.innerHTML += `
+                        <div class="transaction">
+                            <div class="transaction-desc">${item.transaction.description || 'N/A'}</div>
+                            <div class="transaction-amount">$${Math.abs(item.amount).toFixed(2)}</div>
+                        </div>
+                    `;
+                });
+            }
+
+            // Scroll to results
+            document.getElementById('resultsSection').scrollIntoView({ behavior: 'smooth' });
+        }
+    </script>
+</body>
+</html>
